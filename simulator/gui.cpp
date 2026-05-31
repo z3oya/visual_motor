@@ -6,10 +6,10 @@
 #include "util/math_constants.h"
 #include "util/rotation.h"
 #include "util/sine_series.h"
-#include <absl/strings/str_format.h>
 #include <imgui.h>
 #include <implot.h>
 #include <random>
+#include <string>
 
 constexpr int kPlotHeight = 250; // sec
 constexpr int kPlotWidth = -1;   // sec
@@ -131,7 +131,7 @@ void draw_electrical_plot(const RollingPlotParams& params,
             }
             ImPlot::PushStyleColor(ImPlotCol_Line, get_coil_color(i, 1.0f));
             ImPlot::PushStyleVar(ImPlotStyleVar_LineWeight, 1.0f);
-            ImPlot::PlotLine(absl::StrFormat("Coil %d", i).c_str(),
+            ImPlot::PlotLine(("Coil " + std::to_string(i)).c_str(),
                              buffers.timestamps.data(),
                              buffers.phase_currents[i].data(), params.count,
                              params.begin, sizeof(Scalar));
@@ -302,7 +302,7 @@ void draw_pwm_plot(const RollingPlotParams& params,
     if (ImPlot::BeginPlot("PWM", "Seconds", "",
                           ImVec2(kPlotWidth, kPlotHeight))) {
         for (int i = 0; i < 3; ++i) {
-            ImPlot::PlotLine(absl::StrFormat("Gate %d", i).c_str(),
+            ImPlot::PlotLine(("Gate " + std::to_string(i)).c_str(),
                              buffers.timestamps.data(),
                              buffers.pwm_duties[i].data(), params.count,
                              params.begin, sizeof(Scalar));
@@ -333,7 +333,7 @@ void draw_gate_plot(const RollingPlotParams& params,
     if (ImPlot::BeginPlot("Gate States", "Seconds", "",
                           ImVec2(kPlotWidth, kPlotHeight))) {
         for (int i = 0; i < 3; ++i) {
-            ImPlot::PlotLine(absl::StrFormat("Gate %d", i).c_str(),
+            ImPlot::PlotLine(("Gate " + std::to_string(i)).c_str(),
                              buffers.timestamps.data(),
                              buffers.gate_states[i].data(), params.count,
                              params.begin, sizeof(Scalar));
@@ -629,7 +629,7 @@ void run_advanced_motor_config(MotorState* motor_ptr) {
 
             // additional harmonics
             for (int i = 1; i < 5; ++i) {
-                Slider(absl::StrFormat("a%d", 2 * i + 1).c_str(), &gui_scale(i),
+                Slider(("a" + std::to_string(2 * i + 1)).c_str(), &gui_scale(i),
                        0, 1);
             }
 
@@ -824,11 +824,9 @@ void run_gui(const VizData& viz_data, VizOptions* options,
 
                     int current_command =
                         (int)sim_state->board.gate.commanded[i];
-                    ImGui::RadioButton(absl::StrFormat("HIGH", i).c_str(),
-                                       &current_command, 1);
+                    ImGui::RadioButton("HIGH", &current_command, 1);
                     ImGui::SameLine();
-                    ImGui::RadioButton(absl::StrFormat("LOW", i).c_str(),
-                                       &current_command, 0);
+                    ImGui::RadioButton("LOW", &current_command, 0);
 
                     sim_state->board.gate.commanded[i] = (bool)current_command;
                     ImGui::PopID();

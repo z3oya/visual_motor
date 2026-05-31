@@ -1,4 +1,5 @@
 #include "global_debug.h"
+#include <algorithm>
 #include <string>
 #include <vector>
 

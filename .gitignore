@@ -3,8 +3,8 @@
 *~
 .\#*
 
-# bazel
-bazel-*
+# build
+build/
 
 # ctags
 /TAGS

@@ -4,6 +4,7 @@
 #include "sim_state.h"
 #include "util/rolling_buffer.h"
 #include <array>
+#include <cstdint>
 
 constexpr int kNumRollingPts = 200;
 
