@@ -776,6 +776,8 @@ void run_advanced_motor_config(MotorState* motor_ptr) {
 void run_gui(const VizData& viz_data, VizOptions* options,
              SimState* sim_state) {
 
+    ImGui::SetNextWindowSizeConstraints(ImVec2(400.0f, 300.0f),
+                                       ImVec2(FLT_MAX, FLT_MAX));
     ImGui::Begin("Simulation Control");
     ImGui::Columns(2);
     ImGui::SetColumnWidth(0, 120);
@@ -965,6 +967,8 @@ void run_gui(const VizData& viz_data, VizOptions* options,
     const RollingPlotParams rolling_plot_params = get_rolling_plot_params(
         viz_data.rolling_buffers, options->rolling_history);
 
+    ImGui::SetNextWindowSizeConstraints(ImVec2(600.0f, 400.0f),
+                                       ImVec2(FLT_MAX, FLT_MAX));
     ImGui::Begin("Rolling Plots");
     if (ImGui::Button("Dump CSV to Clipboard")) {
         ImGui::LogToClipboard();
