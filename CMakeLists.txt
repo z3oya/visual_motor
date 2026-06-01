@@ -118,6 +118,15 @@ target_link_libraries(single_phase_model PRIVATE pi_control rolling_buffer time
 if(BIRO_BUILD_TESTS)
     enable_testing()
 
+    include(FetchContent)
+    FetchContent_Declare(googletest
+        URL https://github.com/google/googletest/archive/release-1.10.0.zip
+        URL_HASH SHA256=94c634d499558a76fa649edb13721dce6e98fb1e7018dfaeba3cd7a083945e91
+        DOWNLOAD_EXTRACT_TIMESTAMP TRUE
+    )
+    set(INSTALL_GTEST OFF CACHE BOOL "" FORCE)
+    FetchContent_MakeAvailable(googletest)
+
     add_executable(pi_control_test controls/pi_control_test.cpp)
     target_link_libraries(pi_control_test PRIVATE scalar global_debug pi_control gtest_main)
     add_test(NAME pi_control_test COMMAND pi_control_test)

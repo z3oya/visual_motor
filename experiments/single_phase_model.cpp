@@ -4,6 +4,7 @@
 #include "wrappers/sdl_context.h"
 #include "wrappers/sdl_imgui.h"
 #include "wrappers/sdl_imgui_context.h"
+#include <cmath>
 #include <glad/glad.h>
 #include <implot.h>
 #include <iostream>

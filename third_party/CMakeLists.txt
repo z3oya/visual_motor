@@ -1,13 +1,3 @@
-include(FetchContent)
-
-# ---- Google Test ----
-FetchContent_Declare(googletest
-    URL https://github.com/google/googletest/archive/release-1.10.0.zip
-    URL_HASH SHA256=94c634d499558a76fa649edb13721dce6e98fb1e7018dfaeba3cd7a083945e91
-)
-set(INSTALL_GTEST OFF CACHE BOOL "" FORCE)
-FetchContent_MakeAvailable(googletest)
-
 # ---- Eigen (header-only, vendored) ----
 add_library(eigen INTERFACE)
 target_include_directories(eigen SYSTEM INTERFACE ${CMAKE_CURRENT_SOURCE_DIR}/eigen)
@@ -19,9 +9,18 @@ add_subdirectory(glad)
 add_library(sdl2 INTERFACE)
 if(WIN32)
     target_include_directories(sdl2 SYSTEM INTERFACE ${CMAKE_CURRENT_SOURCE_DIR}/sdl/include)
-    target_link_libraries(sdl2 INTERFACE
-        ${CMAKE_CURRENT_SOURCE_DIR}/sdl/lib/win64/SDL2.lib
-        ${CMAKE_CURRENT_SOURCE_DIR}/sdl/lib/win64/SDL2main.lib)
+    if(MSVC)
+        # MSVC: use the prebuilt .lib files
+        target_link_libraries(sdl2 INTERFACE
+            ${CMAKE_CURRENT_SOURCE_DIR}/sdl/lib/win64/SDL2.lib
+            ${CMAKE_CURRENT_SOURCE_DIR}/sdl/lib/win64/SDL2main.lib)
+    else()
+        # MinGW/Clang: link directly against the DLL and define SDL_MAIN_HANDLED
+        # (MSVC-format .lib files are incompatible with MinGW ld)
+        target_link_libraries(sdl2 INTERFACE
+            ${CMAKE_CURRENT_SOURCE_DIR}/sdl/lib/win64/SDL2.dll)
+        target_compile_definitions(sdl2 INTERFACE SDL_MAIN_HANDLED)
+    endif()
 else()
     find_package(SDL2 REQUIRED)
     find_package(OpenGL REQUIRED)
