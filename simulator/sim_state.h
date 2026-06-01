@@ -13,7 +13,7 @@ constexpr int kCommutationModeFOC = 2;
 
 struct SimState {
     Scalar time = 0;
-    bool paused = false;
+    bool paused = true;
     Scalar dt = 1.0 / 1000000; // sec, 1MHz
     int step_multiplier = 100; // sec
 

@@ -11,8 +11,8 @@
 #include <random>
 #include <string>
 
-constexpr int kPlotHeight = 250; // sec
-constexpr int kPlotWidth = -1;   // sec
+constexpr int kPlotHeight = -1;
+constexpr int kPlotWidth = -1;
 const char* kAdvancedMotorChars = "Advanced Motor Config";
 
 struct RollingPlotParams {
@@ -20,16 +20,6 @@ struct RollingPlotParams {
     int begin;
     Scalar begin_time;
     Scalar end_time;
-};
-
-// This auto scroll implementation is janky
-// it breaks the zooming functionality so it only activates half the time
-// (see comment on can_trigger_auto_scroll)
-struct AutoScroller {
-    float last_y_min = -10;
-    float last_y_max = 10;
-    float last_y_range = last_y_max - last_y_min;
-    bool can_trigger_auto_scroll = false;
 };
 
 // call before BeginPlot
@@ -144,12 +134,13 @@ void draw_electrical_plot(const RollingPlotParams& params,
 }
 
 void draw_torque_plot(const RollingPlotParams& params,
-                      const RollingBuffers& buffers) {
+                      const RollingBuffers& buffers,
+                      AutoScrollers* auto_scrollers) {
     ImPlot::SetNextPlotLimitsX(params.begin_time, params.end_time,
                                ImGuiCond_Always);
     ImPlot::SetNextPlotLimitsY(-2, 2, ImGuiCond_Once);
 
-    static AutoScroller as;
+    AutoScroller& as = auto_scrollers->torque;
     if (get_rolling_buffer_count(buffers.ctx) > 0) {
         const int last_idx = get_rolling_buffer_back(buffers.ctx);
         const Scalar last_torque = buffers.torque[last_idx];
@@ -167,12 +158,13 @@ void draw_torque_plot(const RollingPlotParams& params,
 }
 
 void draw_power_plot(const RollingPlotParams& params,
-                     const RollingBuffers& buffers) {
+                     const RollingBuffers& buffers,
+                     AutoScrollers* auto_scrollers) {
     ImPlot::SetNextPlotLimitsX(params.begin_time, params.end_time,
                                ImGuiCond_Always);
     ImPlot::SetNextPlotLimitsY(-2, 2, ImGuiCond_Once);
 
-    static AutoScroller as;
+    AutoScroller& as = auto_scrollers->power;
     if (get_rolling_buffer_count(buffers.ctx) > 0) {
         const int last_idx = get_rolling_buffer_back(buffers.ctx);
         const Scalar last_torque = buffers.power_draw[last_idx];
@@ -191,13 +183,14 @@ void draw_power_plot(const RollingPlotParams& params,
 }
 
 void draw_rotor_angular_vel_plot(const RollingPlotParams& params,
-                                 const RollingBuffers& buffers) {
+                                 const RollingBuffers& buffers,
+                                 AutoScrollers* auto_scrollers) {
     ImPlot::SetNextPlotLimitsX(params.begin_time, params.end_time,
                                ImGuiCond_Always);
 
     ImPlot::SetNextPlotLimitsY(-10, 10, ImGuiCond_Once);
 
-    static AutoScroller as;
+    AutoScroller& as = auto_scrollers->angular_vel;
     if (get_rolling_buffer_count(buffers.ctx) > 0) {
         const int last_idx = get_rolling_buffer_back(buffers.ctx);
         const Scalar last_angular_vel = buffers.rotor_angular_vel[last_idx];
@@ -773,12 +766,64 @@ void run_advanced_motor_config(MotorState* motor_ptr) {
     }
 }
 
-void run_gui(const VizData& viz_data, VizOptions* options,
+void run_gui(VizData& viz_data, VizOptions* options,
              SimState* sim_state) {
 
-    ImGui::SetNextWindowSizeConstraints(ImVec2(400.0f, 300.0f),
+    const bool is_foc = (sim_state->commutation_mode == kCommutationModeFOC);
+
+    if (ImGui::BeginMainMenuBar()) {
+        if (ImGui::BeginMenu("View")) {
+            auto menu_item = [&](const char* label, PlotWindowConfig& cfg) {
+                const bool available = !cfg.foc_only || is_foc;
+                if (!available) {
+                    ImGui::MenuItem(label, nullptr, false, false);
+                } else {
+                    ImGui::MenuItem(label, nullptr, &cfg.window_open);
+                }
+            };
+            menu_item("Angular Velocity", options->plot_angular_vel);
+            menu_item("Torque", options->plot_torque);
+            menu_item("Power", options->plot_power);
+            menu_item("Phase Currents", options->plot_currents);
+            menu_item("Gate States", options->plot_gate);
+            ImGui::Separator();
+            menu_item("PWM", options->plot_pwm);
+            menu_item("Current QD", options->plot_current_qd);
+            menu_item("Current QD Error", options->plot_current_qd_err);
+            menu_item("Current QD Integral", options->plot_current_qd_int);
+            ImGui::Separator();
+            if (ImGui::MenuItem("Export CSV to Clipboard")) {
+                ImGui::LogToClipboard();
+                ImGui::LogText(to_csv(viz_data.rolling_buffers).c_str());
+                ImGui::LogFinish();
+            }
+            ImGui::EndMenu();
+        }
+        if (ImGui::BeginMenu("Help")) {
+            ImGui::MenuItem("About", nullptr, &options->show_about);
+            ImGui::EndMenu();
+        }
+        ImGui::EndMainMenuBar();
+    }
+
+    if (options->show_about) {
+        ImGui::Begin("About", &options->show_about, ImGuiWindowFlags_AlwaysAutoResize);
+        ImGui::Text("Biro Motor Simulator");
+        ImGui::Separator();
+        ImGui::Text("Interactive BLDC/PMSM motor simulator");
+        ImGui::Text("with real-time visualization.");
+        ImGui::Spacing();
+        ImGui::Text("Controls:");
+        ImGui::BulletText("View menu: toggle plot windows");
+        ImGui::BulletText("Each plot window can be dragged and resized");
+        ImGui::BulletText("Close a plot with X, reopen via View menu");
+        ImGui::End();
+    }
+
+    ImGui::SetNextWindowSizeConstraints(ImVec2(400.0f, 750.0f),
                                        ImVec2(FLT_MAX, FLT_MAX));
     ImGui::Begin("Simulation Control");
+
     ImGui::Columns(2);
     ImGui::SetColumnWidth(0, 120);
 
@@ -967,55 +1012,65 @@ void run_gui(const VizData& viz_data, VizOptions* options,
     const RollingPlotParams rolling_plot_params = get_rolling_plot_params(
         viz_data.rolling_buffers, options->rolling_history);
 
-    ImGui::SetNextWindowSizeConstraints(ImVec2(600.0f, 400.0f),
-                                       ImVec2(FLT_MAX, FLT_MAX));
-    ImGui::Begin("Rolling Plots");
-    if (ImGui::Button("Dump CSV to Clipboard")) {
-        ImGui::LogToClipboard();
-        ImGui::LogText(to_csv(viz_data.rolling_buffers).c_str());
-        ImGui::LogFinish();
-    }
+    auto set_plot_pos = [](int col, int row) {
+        ImGui::SetNextWindowPos(
+            ImVec2(10.0f + col * 320.0f, 10.0f + row * 200.0f),
+            ImGuiCond_FirstUseEver);
+        ImGui::SetNextWindowSize(ImVec2(310, 190), ImGuiCond_FirstUseEver);
+    };
 
-    ImGui::Columns(3);
-    draw_rotor_angular_vel_plot(rolling_plot_params, viz_data.rolling_buffers);
-    ImGui::NextColumn();
-    draw_torque_plot(rolling_plot_params, viz_data.rolling_buffers);
-    ImGui::NextColumn();
-    draw_power_plot(rolling_plot_params, viz_data.rolling_buffers);
-    ImGui::Columns(1);
+    auto draw_plot_window = [&](const char* name, PlotWindowConfig& cfg,
+                                int col, int row, auto draw_fn) {
+        if (cfg.foc_only && !is_foc) {
+            cfg.window_open = false;
+            return;
+        }
+        if (!cfg.window_open)
+            return;
+        set_plot_pos(col, row);
+        if (ImGui::Begin(name, &cfg.window_open)) {
+            draw_fn();
+        }
+        ImGui::End();
+    };
 
-    if (sim_state->commutation_mode == kCommutationModeFOC) {
-        ImGui::Columns(3);
-        draw_pwm_plot(rolling_plot_params, viz_data.rolling_buffers);
-        ImGui::NextColumn();
-        draw_gate_plot(rolling_plot_params, viz_data.rolling_buffers);
-        ImGui::NextColumn();
-        draw_electrical_plot(rolling_plot_params, viz_data.rolling_buffers,
-                             options);
+    const auto& rb = viz_data.rolling_buffers;
+    auto* as = &viz_data.auto_scrollers;
 
-    } else {
-        ImGui::Columns(2);
-        draw_gate_plot(rolling_plot_params, viz_data.rolling_buffers);
-        ImGui::NextColumn();
-        draw_electrical_plot(rolling_plot_params, viz_data.rolling_buffers,
-                             options);
-    }
+    draw_plot_window("Angular Velocity", options->plot_angular_vel, 0, 0,
+                     [&]() {
+                         draw_rotor_angular_vel_plot(rolling_plot_params, rb, as);
+                     });
+    draw_plot_window("Torque", options->plot_torque, 1, 0, [&]() {
+        draw_torque_plot(rolling_plot_params, rb, as);
+    });
+    draw_plot_window("Power", options->plot_power, 2, 0, [&]() {
+        draw_power_plot(rolling_plot_params, rb, as);
+    });
 
-    ImGui::Columns(1);
+    draw_plot_window("Phase Currents", options->plot_currents, 0, 1,
+                     [&]() {
+                         draw_electrical_plot(rolling_plot_params, rb, options);
+                     });
+    draw_plot_window("Gate States", options->plot_gate, 1, 1, [&]() {
+        draw_gate_plot(rolling_plot_params, rb);
+    });
+    draw_plot_window("PWM", options->plot_pwm, 2, 1, [&]() {
+        draw_pwm_plot(rolling_plot_params, rb);
+    });
 
-    if (sim_state->commutation_mode == kCommutationModeFOC) {
-        ImGui::Columns(3);
-        draw_current_qd_plot(rolling_plot_params, viz_data.rolling_buffers);
-        ImGui::NextColumn();
-        draw_current_qd_err_plot(rolling_plot_params, viz_data.rolling_buffers);
-        ImGui::NextColumn();
-        draw_current_qd_integral_plot(rolling_plot_params,
-                                      viz_data.rolling_buffers);
-    } else {
-        draw_current_qd_plot(rolling_plot_params, viz_data.rolling_buffers);
-    }
-
-    ImGui::End();
+    draw_plot_window("Current QD", options->plot_current_qd, 0, 2,
+                     [&]() {
+                         draw_current_qd_plot(rolling_plot_params, rb);
+                     });
+    draw_plot_window("Current QD Error", options->plot_current_qd_err,
+                     1, 2, [&]() {
+                         draw_current_qd_err_plot(rolling_plot_params, rb);
+                     });
+    draw_plot_window("Current QD Integral", options->plot_current_qd_int,
+                     2, 2, [&]() {
+                         draw_current_qd_integral_plot(rolling_plot_params, rb);
+                     });
 
     if (options->advanced_motor_config) {
         ImGui::Begin(kAdvancedMotorChars, &options->advanced_motor_config);

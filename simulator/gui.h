@@ -8,6 +8,24 @@
 
 constexpr int kNumRollingPts = 200;
 
+struct AutoScroller {
+    float last_y_min = -10;
+    float last_y_max = 10;
+    float last_y_range = last_y_max - last_y_min;
+    bool can_trigger_auto_scroll = false;
+};
+
+struct AutoScrollers {
+    AutoScroller torque;
+    AutoScroller power;
+    AutoScroller angular_vel;
+};
+
+struct PlotWindowConfig {
+    bool window_open = true;
+    bool foc_only = false;
+};
+
 struct RollingBuffers {
 
     RollingBufferContext ctx{kNumRollingPts};
@@ -39,6 +57,17 @@ struct VizOptions {
     float rolling_history = 1;   // sec
     std::array<bool, 3> coil_visible = {true, false, false};
     bool advanced_motor_config = false;
+
+    PlotWindowConfig plot_angular_vel    = {true, false};
+    PlotWindowConfig plot_torque         = {true, false};
+    PlotWindowConfig plot_power          = {true, false};
+    PlotWindowConfig plot_currents       = {true, false};
+    PlotWindowConfig plot_gate           = {true, false};
+    PlotWindowConfig plot_pwm            = {false, true};
+    PlotWindowConfig plot_current_qd     = {true, false};
+    PlotWindowConfig plot_current_qd_err = {false, true};
+    PlotWindowConfig plot_current_qd_int = {false, true};
+    bool show_about = false;
 };
 
 struct VizData {
@@ -47,6 +76,7 @@ struct VizData {
     std::array<uint32_t, 3> coil_colors;
 
     RollingBuffers rolling_buffers;
+    AutoScrollers auto_scrollers;
 };
 
 void init_viz_data(VizData* viz_data);
@@ -55,5 +85,5 @@ void update_rolling_buffers(const Scalar time, const BoardState& board,
                             const MotorState& motor, const FocState& foc,
                             RollingBuffers* buffers);
 
-void run_gui(const VizData& viz_data, VizOptions* viz_options,
+void run_gui(VizData& viz_data, VizOptions* viz_options,
              SimState* sim_state);
