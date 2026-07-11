@@ -43,10 +43,17 @@ struct MotorState {
     MotorKinematicState kinematic;
 };
 
+inline void init_motor_params(MotorParams* params) {
+    params->normed_bEmf_coeffs << 0.01, 0, 0, 0, 0;
+    // zero the cogging map; without this it would be left indeterminate on
+    // default construction, producing garbage cogging torque at startup
+    params->cogging_torque_map.fill(0);
+}
+
 inline void init_motor_state(MotorState* motor) {
     motor->electrical.phase_currents.setZero();
     motor->electrical.bEmfs.setZero();
-    motor->params.normed_bEmf_coeffs << 0.01, 0, 0, 0, 0;
+    init_motor_params(&motor->params);
 }
 
 Scalar

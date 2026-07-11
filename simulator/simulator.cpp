@@ -1,20 +1,9 @@
-#include "config/scalar.h"
-#include "controls/foc.h"
-#include "controls/pi_control.h"
-#include "controls/six_step.h"
-#include "controls/space_vector_modulation.h"
-#include "gui.h"
-#include "motor.h"
-#include "util/clarke_transform.h"
-#include "util/conversions.h"
-#include "util/math_constants.h"
-#include "util/rotation.h"
-#include "util/time.h"
+#include "simulator/gui.h"
+#include "simulator/sim_step.h"
+#include "simulator/sim_state.h"
 #include "wrappers/sdl_context.h"
 #include "wrappers/sdl_imgui.h"
 #include "wrappers/sdl_imgui_context.h"
-#include <Eigen/Dense>
-#include <array>
 #include <glad/glad.h>
 #include <implot.h>
 #include <iostream>
@@ -24,10 +13,8 @@ using namespace biro;
 int main(int argc, char* argv[]) {
     SimState state;
     init_sim_state(&state);
-    state.foc.i_controller_params = make_motor_pi_params(
-        /*bandwidth=*/10000,
-        /*resistance=*/state.motor.params.phase_resistance,
-        /*inductance=*/state.motor.params.phase_inductance);
+
+    CoggingMapRequest cogging_request;
 
     VizData viz_data;
     init_viz_data(&viz_data);
@@ -50,6 +37,10 @@ int main(int argc, char* argv[]) {
     wrappers::SdlImguiContext imgui_context(sdl_context.window_,
                                             sdl_context.gl_context_);
 
+    // sync once so the initial motor/board/foc state matches the default config
+    // (also derives the FOC PI gains from the default motor params)
+    sync_config_to_state(&state, &cogging_request);
+
     bool quit_flag = false;
     while (!quit_flag) {
         quit_flag = wrappers::process_sdl_imgui_events(sdl_context.window_);
@@ -59,116 +50,16 @@ int main(int argc, char* argv[]) {
 
         wrappers::sdl_imgui_newframe(sdl_context.window_);
 
-        if (!state.paused) {
+        if (!state.config.paused) {
             update_rolling_buffers(state.time, state.board, state.motor,
                                    state.foc, &viz_data.rolling_buffers);
         }
-        run_gui(viz_data, &viz_options, &state);
+        run_gui(viz_data, &viz_options, state, &state.config,
+                &cogging_request);
 
-        if (!state.paused) {
-            for (int i = 0; i < state.step_multiplier; ++i) {
-                const bool new_pwm_cycle =
-                    step_pwm_state(state.dt, &state.board.pwm);
-
-                std::array<bool, 3> gate_command = {};
-
-                // update relevant commutation modes
-                if (state.commutation_mode == kCommutationModeManual) {
-                    // maintain the existing the gate command
-                    // which has probably been set from the GUI
-                    gate_command = state.board.gate.commanded;
-                }
-
-                if (state.commutation_mode == kCommutationModeSixStep) {
-                    gate_command = six_step_commutate(
-                        get_electrical_angle(state.motor.params.num_pole_pairs,
-                                             state.motor.kinematic.rotor_angle),
-                        state.six_step_phase_advance);
-                }
-
-                if (state.commutation_mode == kCommutationModeFOC) {
-                    if (periodic_timer(state.foc.period, state.dt,
-                                       &state.foc.timer)) {
-                        Scalar desired_torque = state.foc_desired_torque;
-                        if (state.foc_use_cogging_compensation) {
-                            desired_torque -= interp_cogging_torque(
-                                state.motor.kinematic.rotor_angle,
-                                state.motor.params.cogging_torque_map);
-                        }
-
-                        std::complex<Scalar> desired_current_qd;
-                        if (state.foc_non_sinusoidal_drive_mode) {
-                            desired_current_qd =
-                                get_desired_current_qd_non_sinusoidal(
-                                    desired_torque, state.motor);
-                        } else {
-                            desired_current_qd = get_desired_current_qd(
-                                desired_torque,
-                                state.motor.params.normed_bEmf_coeffs(0));
-                        }
-
-                        step_foc_current_controller(desired_current_qd,
-                                                    state.motor, &state.foc);
-
-                        // anti-windup
-                        if (state.foc_pi_anti_windup) {
-                            const Scalar voltage_qd_norm =
-                                std::abs(state.foc.voltage_qd);
-                            if (voltage_qd_norm >
-                                state.board.bus_voltage * kClarkeScale) {
-                                const std::complex<Scalar>
-                                    voltage_qd_saturation =
-                                        state.foc.voltage_qd *
-                                        (state.board.bus_voltage *
-                                         kClarkeScale / voltage_qd_norm);
-                                // unwind integral terms
-                                pi_unwind(state.foc.i_controller_params,
-                                          voltage_qd_saturation.real(),
-                                          &state.foc.iq_controller);
-                                pi_unwind(state.foc.i_controller_params,
-                                          voltage_qd_saturation.imag(),
-                                          &state.foc.id_controller);
-                            }
-                        }
-                    }
-
-                    // assert the requested qd voltage with PWM
-                    if (new_pwm_cycle) {
-                        const std::complex<Scalar> inv_park_transform =
-                            get_rotation(get_q_axis_electrical_angle(
-                                state.motor.params.num_pole_pairs,
-                                state.motor.kinematic.rotor_angle));
-
-                        std::complex<Scalar> voltage_ab =
-                            inv_park_transform * state.foc.voltage_qd;
-
-                        if (state.foc_use_qd_decoupling) {
-                            const std::complex<Scalar> existing_back_emf_ab =
-                                clarke_transform(
-                                    state.motor.electrical.normed_bEmfs) *
-                                state.motor.kinematic.rotor_angular_vel;
-                            voltage_ab += existing_back_emf_ab;
-                        }
-
-                        state.board.pwm.duties =
-                            get_pwm_duties(state.board.bus_voltage, voltage_ab);
-                    }
-
-                    gate_command = get_pwm_gate_command(state.board.pwm);
-                }
-
-                state.board.gate.commanded = gate_command;
-                update_gate_state(state.dt, &state.board.gate);
-
-                const auto pole_voltages = get_pole_voltages(
-                    state.board.bus_voltage,
-                    state.motor.electrical.phase_currents, state.board.gate);
-
-                step_motor(state.dt, state.load_torque, pole_voltages,
-                           &state.motor);
-
-                state.time += state.dt;
-            }
+        if (!state.config.paused) {
+            sync_config_to_state(&state, &cogging_request);
+            step_simulation_frame(&state);
         }
 
         ImGui::Render();

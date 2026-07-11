@@ -1,6 +1,6 @@
 #include "gui.h"
 #include "config/scalar.h"
-#include "motor.h"
+#include "motor/motor.h"
 #include "util/clarke_transform.h"
 #include "util/conversions.h"
 #include "util/math_constants.h"
@@ -505,7 +505,7 @@ void draw_space_vector_plot(const SimState& state, VizOptions* options) {
         implot_central_line("Normed bEmf ", normed_bEmf_sv.real(),
                             normed_bEmf_sv.imag());
 
-        if (state.commutation_mode == kCommutationModeFOC) {
+        if (state.config.commutation_mode == kCommutationModeFOC) {
             auto voltage_sv = state.foc.voltage_qd;
             const std::complex<Scalar> rot90{0, -1};
             voltage_sv *= rot90; // put into rotor frame
@@ -581,8 +581,9 @@ bool ScaledSlider(const Scalar scale, const char* label, Scalar* scalar,
     return interacted;
 }
 
-void run_advanced_motor_config(MotorState* motor_ptr) {
-    MotorState& motor = *motor_ptr; // convenience ref
+void run_advanced_motor_config(SimConfig* config,
+                               CoggingMapRequest* cogging_request) {
+    MotorParams& params = config->motor_params; // convenience ref
 
     if (ImGui::BeginTabBar("##Advanced Motor Control Options")) {
         if (ImGui::BeginTabItem("Back EMF Curve")) {
@@ -610,7 +611,7 @@ void run_advanced_motor_config(MotorState* motor_ptr) {
                 };
 
             Eigen::Matrix<Scalar, 5, 1> gui_scale =
-                to_gui_scale(motor.params.normed_bEmf_coeffs);
+                to_gui_scale(params.normed_bEmf_coeffs);
 
             ImGui::Text("Presets");
             ImGui::SameLine();
@@ -633,7 +634,7 @@ void run_advanced_motor_config(MotorState* motor_ptr) {
                        0, 1);
             }
 
-            motor.params.normed_bEmf_coeffs = from_gui_scale(gui_scale);
+            params.normed_bEmf_coeffs = from_gui_scale(gui_scale);
 
             constexpr int kNumSamples = 1000;
             static std::array<Scalar, kNumSamples> angles;
@@ -643,14 +644,14 @@ void run_advanced_motor_config(MotorState* motor_ptr) {
                 Eigen::Matrix<Scalar, 5, 1> odd_sine_series;
                 generate_odd_sine_series(5, angle, odd_sine_series.data());
                 samples[i] =
-                    odd_sine_series.dot(motor.params.normed_bEmf_coeffs);
+                    odd_sine_series.dot(params.normed_bEmf_coeffs);
                 angles[i] = angle;
             }
 
             ImPlot::SetNextPlotLimitsX(0, 2 * kPI, ImGuiCond_Once);
             ImPlot::SetNextPlotLimitsY(
-                -1.5 * motor.params.normed_bEmf_coeffs(0),
-                1.5 * motor.params.normed_bEmf_coeffs(0), ImGuiCond_Once);
+                -1.5 * params.normed_bEmf_coeffs(0),
+                1.5 * params.normed_bEmf_coeffs(0), ImGuiCond_Once);
 
             if (ImPlot::BeginPlot("Normed Back Emf", "Electrical Angle (rad)",
                                   "Volt . sec",
@@ -666,92 +667,17 @@ void run_advanced_motor_config(MotorState* motor_ptr) {
         if (ImGui::BeginTabItem("Cogging Torque")) {
 
             // convenience reference
-            auto& cogging_torque_map = motor.params.cogging_torque_map;
+            auto& cogging_torque_map = params.cogging_torque_map;
 
             if (ImGui::Button("Set Cogging Torque to Zero")) {
                 cogging_torque_map = {};
             }
 
             if (ImGui::Button("Generate Random Cogging Torque Map")) {
-                std::random_device rd{};
-                std::mt19937 gen{rd()};
-                std::normal_distribution<> d{0, 1};
-
-                // cos terms are even idx
-                // sin terms are odd idx
-                std::array<Scalar, 12> fourier_coeffs;
-                // arbitrarily choose some frequencies that might be dominant in
-                // the cogging map, plus some fuding to make it look interesting
-                const int p = motor.params.num_pole_pairs;
-                std::array<int, 6> fourier_frequencies{
-                    1, p, p * 2 + 1, p * 3 + 2, p * 7 + 3, p * 10 + 4};
-
-                std::array<Scalar, 6> fourier_frequencies_scale{0.5, 1.5, 1.0,
-                                                                1.5, 0.5, 0.25};
-
-                for (int i = 0; i < 12; ++i) {
-                    fourier_coeffs[i] =
-                        d(gen) * fourier_frequencies_scale[i / 2];
-                }
-
-                for (int i = 0; i < cogging_torque_map.size(); ++i) {
-                    const Scalar progress =
-                        Scalar(i) / cogging_torque_map.size();
-                    Scalar val = 0;
-                    for (int n = 0; n < 6; ++n) {
-                        const Scalar k1 = fourier_coeffs[2 * n];
-                        const Scalar k2 = fourier_coeffs[2 * n + 1];
-                        const Scalar c = std::cos(progress * 2 * kPI *
-                                                  fourier_frequencies[n]);
-                        const Scalar s = std::sin(progress * 2 * kPI *
-                                                  fourier_frequencies[n]);
-                        val += k1 * c + k2 * s;
-                    }
-                    cogging_torque_map[i] = val;
-                }
-
-                // // the first entry must equal the last entry
-                // // so de-slope everything
-                // const Scalar slope =
-                //     (cogging_torque_map.back() - cogging_torque_map[0]) /
-                //     cogging_torque_map.size();
-                // for (int i = 0; i < cogging_torque_map.size(); ++i) {
-                //     cogging_torque_map[i] -= slope * i;
-                // }
-
-                // // the integral of all cogging torque needs to be zero for
-                // energy
-                // // conservation, and then scaled to a realistic max torque
-                // value Scalar avg = 0; for (int i = 0; i <
-                // cogging_torque_map.size(); ++i) {
-                //     avg += cogging_torque_map[i];
-                // }
-                // avg /= cogging_torque_map.size();
-
-                // // recenter
-                // for (int i = 0; i < cogging_torque_map.size(); ++i) {
-                //     cogging_torque_map[i] -= avg;
-                // }
-
-                // rescale
-                Scalar max_abs = 0;
-                for (const Scalar torque : cogging_torque_map) {
-                    max_abs = std::max(max_abs, std::abs(torque));
-                }
-
-                for (Scalar& torque : cogging_torque_map) {
-                    torque *= 0.01 / max_abs;
-                }
-
-                // sanity check energy conservation
-                Scalar energy = 0;
-                for (const Scalar torque : cogging_torque_map) {
-                    energy += torque;
-                }
-                energy *= 2 * kPI / cogging_torque_map.size();
-                if (std::abs(energy) > 1e-8) {
-                    printf("Energy conservation violated by cogging map\n");
-                }
+                // request regeneration on the sim side; the actual Fourier
+                // series + RNG lives in cogging_map.cpp
+                cogging_request->regenerate = true;
+                cogging_request->random_seed = std::random_device{}();
             }
 
             ImPlot::SetNextPlotLimitsX(0, cogging_torque_map.size(),
@@ -774,47 +700,48 @@ void run_advanced_motor_config(MotorState* motor_ptr) {
 }
 
 void run_gui(const VizData& viz_data, VizOptions* options,
-             SimState* sim_state) {
+             const SimState& sim_state, SimConfig* config,
+             CoggingMapRequest* cogging_request) {
 
     ImGui::Begin("Simulation Control");
     ImGui::Columns(2);
     ImGui::SetColumnWidth(0, 120);
 
-    draw_rotor_plot(viz_data, sim_state->motor.kinematic.rotor_angle);
+    draw_rotor_plot(viz_data, sim_state.motor.kinematic.rotor_angle);
 
     ImGui::NextColumn();
 
-    ImGui::Text("Simulation Time: %f", sim_state->time);
-    if (sim_state->paused) {
-        sim_state->paused = !ImGui::Button("Resume");
+    ImGui::Text("Simulation Time: %f", sim_state.time);
+    if (config->paused) {
+        config->paused = !ImGui::Button("Resume");
     } else {
-        sim_state->paused = ImGui::Button("Pause");
+        config->paused = ImGui::Button("Pause");
     }
-    ImGui::SliderInt("Step Multiplier", &sim_state->step_multiplier, 1, 5000);
+    ImGui::SliderInt("Step Multiplier", &config->step_multiplier, 1, 5000);
     ImGui::SliderFloat("Rolling History (sec)", &options->rolling_history,
                        0.001f, 1.0f);
 
     ImGui::Columns(1);
 
-    ImGui::Text("Rotor Angle %f", sim_state->motor.kinematic.rotor_angle);
+    ImGui::Text("Rotor Angle %f", sim_state.motor.kinematic.rotor_angle);
 
     ImGui::NewLine();
     ImGui::Text("Space Vectors");
-    draw_space_vector_plot(*sim_state, options);
+    draw_space_vector_plot(sim_state, options);
 
     if (ImGui::BeginTabBar("##Options")) {
         if (ImGui::BeginTabItem("Commutation Control")) {
-            ImGui::RadioButton("Manual", &sim_state->commutation_mode,
+            ImGui::RadioButton("Manual", &config->commutation_mode,
                                kCommutationModeManual);
             ImGui::SameLine();
-            ImGui::RadioButton("Six Step", &sim_state->commutation_mode,
+            ImGui::RadioButton("Six Step", &config->commutation_mode,
                                kCommutationModeSixStep);
             ImGui::SameLine();
-            ImGui::RadioButton("FOC", &sim_state->commutation_mode,
+            ImGui::RadioButton("FOC", &config->commutation_mode,
                                kCommutationModeFOC);
 
             ImGui::NewLine();
-            if (sim_state->commutation_mode == kCommutationModeManual) {
+            if (config->commutation_mode == kCommutationModeManual) {
                 // manual controls
                 ImGui::Text("Manual Command");
                 for (int i = 0; i < 3; ++i) {
@@ -822,47 +749,46 @@ void run_gui(const VizData& viz_data, VizOptions* options,
                     ImGui::SameLine();
                     ImGui::PushID(i);
 
-                    int current_command =
-                        (int)sim_state->board.gate.commanded[i];
+                    int current_command = (int)config->manual_gate_command[i];
                     ImGui::RadioButton("HIGH", &current_command, 1);
                     ImGui::SameLine();
                     ImGui::RadioButton("LOW", &current_command, 0);
 
-                    sim_state->board.gate.commanded[i] = (bool)current_command;
+                    config->manual_gate_command[i] = (bool)current_command;
                     ImGui::PopID();
                 }
             }
 
-            if (sim_state->commutation_mode == kCommutationModeSixStep) {
-                Slider("Phase Advance", &sim_state->six_step_phase_advance,
-                       -0.5, 0.5);
+            if (config->commutation_mode == kCommutationModeSixStep) {
+                Slider("Phase Advance", &config->six_step_phase_advance, -0.5,
+                       0.5);
             }
 
-            if (sim_state->commutation_mode == kCommutationModeFOC) {
+            if (config->commutation_mode == kCommutationModeFOC) {
                 order_of_magnitude_control("Update Period (sec)",
-                                           &sim_state->foc.period, -5, -2);
+                                           &config->foc_update_period, -5, -2);
 
-                const Scalar update_freq = 1.0 / sim_state->foc.period;
+                const Scalar update_freq = 1.0 / config->foc_update_period;
                 if (update_freq < 1000) {
                     // decide whether to display Hz vs kHz
                     // todo: make this prettier
                     ImGui::Text("=> Update Frequency %f Hz",
-                                1.0 / sim_state->foc.period);
+                                1.0 / config->foc_update_period);
                 } else {
                     ImGui::Text("=> Update Frequency %f kHz",
-                                1.0 / sim_state->foc.period / 1000);
+                                1.0 / config->foc_update_period / 1000);
                 }
 
                 ImGui::NewLine();
-                Slider("Load Torque", &sim_state->load_torque, -1.0, 1.0);
+                Slider("Load Torque", &config->load_torque, -1.0, 1.0);
 
                 static bool match_load_torque = false;
 
                 if (!match_load_torque) {
-                    Slider("Desired Torque", &sim_state->foc_desired_torque,
-                           -1.0, 1.0);
+                    Slider("Desired Torque", &config->foc_desired_torque, -1.0,
+                           1.0);
                 } else {
-                    sim_state->foc_desired_torque = -sim_state->load_torque;
+                    config->foc_desired_torque = -config->load_torque;
                 }
                 ImGui::Checkbox("Desired Torque = -Load Torque",
                                 &match_load_torque);
@@ -870,54 +796,47 @@ void run_gui(const VizData& viz_data, VizOptions* options,
                 ImGui::NewLine();
 
                 ImGui::Checkbox("Non-Sinusoidal Drive Mode",
-                                &sim_state->foc_non_sinusoidal_drive_mode);
+                                &config->foc_non_sinusoidal_drive_mode);
                 ImGui::Checkbox("Cogging Compensation",
-                                &sim_state->foc_use_cogging_compensation);
+                                &config->foc_use_cogging_compensation);
                 ImGui::Checkbox("qd Decoupling",
-                                &sim_state->foc_use_qd_decoupling);
+                                &config->foc_use_qd_decoupling);
 
                 ImGui::NewLine();
 
                 ImGui::Text("PI Params");
-                static bool auto_pi_params = true;
                 ImGui::SameLine();
-                ImGui::Checkbox("Auto", &auto_pi_params);
-                if (auto_pi_params) {
-                    make_motor_pi_params(
-                        /*bandwidth=*/10000,
-                        /*resistance=*/sim_state->motor.params.phase_resistance,
-                        /*inductance=*/
-                        sim_state->motor.params.phase_inductance);
+                ImGui::Checkbox("Auto", &config->foc_pi_auto);
+                if (config->foc_pi_auto) {
+                    // gains are derived in sync_config_to_state from the
+                    // motor's R/L and foc_bandwidth; just display them
                     ImGui::Text("P Gain %f",
-                                sim_state->foc.i_controller_params.p_gain);
+                                sim_state.foc.i_controller_params.p_gain);
                     ImGui::Text("I Gain %f",
-                                sim_state->foc.i_controller_params.i_gain);
+                                sim_state.foc.i_controller_params.i_gain);
                 } else {
-                    ImGui::Checkbox("Anti-windup",
-                                    &sim_state->foc_pi_anti_windup);
-                    order_of_magnitude_control(
-                        "P Gain", &sim_state->foc.i_controller_params.p_gain,
-                        -1, 6);
-                    order_of_magnitude_control(
-                        "I Gain", &sim_state->foc.i_controller_params.i_gain,
-                        -1, 6);
+                    order_of_magnitude_control("P Gain", &config->foc_p_gain,
+                                               -1, 6);
+                    order_of_magnitude_control("I Gain", &config->foc_i_gain,
+                                               -1, 6);
                 }
+                ImGui::Checkbox("Anti-windup", &config->foc_pi_anti_windup);
             }
 
             ImGui::EndTabItem();
         }
 
         if (ImGui::BeginTabItem("System Params")) {
-            Slider("Load Torque", &sim_state->load_torque, -1.0, 1.0);
+            Slider("Load Torque", &config->load_torque, -1.0, 1.0);
 
             ImGui::Text("Board Params");
-            Slider("Bus Voltage", &sim_state->board.bus_voltage, 1.0, 120);
-            Slider("Diode Active Voltage",
-                   &sim_state->board.gate.diode_active_voltage, 0.0, 1.0);
+            Slider("Bus Voltage", &config->bus_voltage, 1.0, 120);
+            Slider("Diode Active Voltage", &config->gate_diode_active_voltage,
+                   0.0, 1.0);
 
-            double dead_time_usec = sim_state->board.gate.dead_time * 1e6;
+            double dead_time_usec = config->gate_dead_time * 1e6;
             if (Slider("Gate Dead Time (usec)", &dead_time_usec, 0.0f, 100)) {
-                sim_state->board.gate.dead_time = dead_time_usec /= 1e6;
+                config->gate_dead_time = dead_time_usec /= 1e6;
             }
 
             ImGui::Text("PWM Timer Resolution");
@@ -931,23 +850,22 @@ void run_gui(const VizData& viz_data, VizOptions* options,
             ImGui::RadioButton("Infinity", &pwm_resolution_bits, 0);
             if (pwm_resolution_bits == 0) {
                 // infinity resolution
-                sim_state->board.pwm.resolution = 0;
+                config->pwm_resolution = 0;
             } else {
-                sim_state->board.pwm.resolution =
-                    std::pow(2.0, -pwm_resolution_bits);
+                config->pwm_resolution = std::pow(2.0, -pwm_resolution_bits);
             }
             ImGui::EndTabItem();
         }
 
         if (ImGui::BeginTabItem("Motor Params")) {
             ImGui::SliderInt("Num Pole Pairs",
-                             &sim_state->motor.params.num_pole_pairs, 1, 8);
+                             &config->motor_params.num_pole_pairs, 1, 8);
             Slider("Rotor Moment of Inertia (kg m^2)",
-                   &sim_state->motor.params.rotor_inertia, 0.1, 10);
-            order_of_magnitude_control(
-                "Phase Inductance", &sim_state->motor.params.phase_inductance);
-            order_of_magnitude_control(
-                "Phase Resistance", &sim_state->motor.params.phase_resistance);
+                   &config->motor_params.rotor_inertia, 0.1, 10);
+            order_of_magnitude_control("Phase Inductance",
+                                       &config->motor_params.phase_inductance);
+            order_of_magnitude_control("Phase Resistance",
+                                       &config->motor_params.phase_resistance);
 
             if (ImGui::Button("Open Advanced Config")) {
                 options->advanced_motor_config = true;
@@ -980,7 +898,7 @@ void run_gui(const VizData& viz_data, VizOptions* options,
     draw_power_plot(rolling_plot_params, viz_data.rolling_buffers);
     ImGui::Columns(1);
 
-    if (sim_state->commutation_mode == kCommutationModeFOC) {
+    if (config->commutation_mode == kCommutationModeFOC) {
         ImGui::Columns(3);
         draw_pwm_plot(rolling_plot_params, viz_data.rolling_buffers);
         ImGui::NextColumn();
@@ -999,7 +917,7 @@ void run_gui(const VizData& viz_data, VizOptions* options,
 
     ImGui::Columns(1);
 
-    if (sim_state->commutation_mode == kCommutationModeFOC) {
+    if (config->commutation_mode == kCommutationModeFOC) {
         ImGui::Columns(3);
         draw_current_qd_plot(rolling_plot_params, viz_data.rolling_buffers);
         ImGui::NextColumn();
@@ -1015,7 +933,7 @@ void run_gui(const VizData& viz_data, VizOptions* options,
 
     if (options->advanced_motor_config) {
         ImGui::Begin(kAdvancedMotorChars, &options->advanced_motor_config);
-        run_advanced_motor_config(&sim_state->motor);
+        run_advanced_motor_config(config, cogging_request);
         ImGui::End();
     }
 }

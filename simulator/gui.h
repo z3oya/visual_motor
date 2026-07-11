@@ -55,5 +55,10 @@ void update_rolling_buffers(const Scalar time, const BoardState& board,
                             const MotorState& motor, const FocState& foc,
                             RollingBuffers* buffers);
 
+// The GUI reads sim state via const& and writes user inputs via SimConfig*.
+// It does NOT get a mutable SimState*, so it cannot touch motor.electrical,
+// foc controllers, board.gate.actual, etc. Cogging map regeneration is
+// requested via CoggingMapRequest and performed on the sim side.
 void run_gui(const VizData& viz_data, VizOptions* viz_options,
-             SimState* sim_state);
+             const SimState& sim_state, SimConfig* config,
+             CoggingMapRequest* cogging_request);

@@ -52,6 +52,10 @@ add_library(pi_control STATIC controls/pi_control.cpp)
 target_include_directories(pi_control PUBLIC ${PROJECT_SOURCE_DIR})
 target_link_libraries(pi_control PUBLIC scalar)
 
+add_library(pi_motor_helpers STATIC controls/pi_motor_helpers.cpp)
+target_include_directories(pi_motor_helpers PUBLIC ${PROJECT_SOURCE_DIR})
+target_link_libraries(pi_motor_helpers PUBLIC scalar pi_control)
+
 add_library(six_step STATIC controls/six_step.cpp)
 target_include_directories(six_step PUBLIC ${PROJECT_SOURCE_DIR})
 target_link_libraries(six_step PUBLIC scalar math_constants)
@@ -70,17 +74,27 @@ target_link_libraries(space_vector_modulation PUBLIC global_debug eigen math_con
                       clarke_transform conversions scalar)
 
 # simulator libs
-add_library(motor_state STATIC simulator/motor_state.cpp)
+add_library(motor_state STATIC motor/motor_state.cpp)
 target_include_directories(motor_state PUBLIC ${PROJECT_SOURCE_DIR})
 target_link_libraries(motor_state PUBLIC scalar eigen math_constants sine_series)
 
-add_library(motor STATIC simulator/motor.cpp)
+add_library(motor STATIC motor/motor.cpp)
 target_include_directories(motor PUBLIC ${PROJECT_SOURCE_DIR})
-target_link_libraries(motor PUBLIC scalar pi_control eigen sine_series motor_state)
+target_link_libraries(motor PUBLIC scalar eigen sine_series motor_state)
 
 add_library(sim_state INTERFACE)
 target_include_directories(sim_state INTERFACE ${PROJECT_SOURCE_DIR})
-target_link_libraries(sim_state INTERFACE gate_state eigen)
+target_link_libraries(sim_state INTERFACE scalar gate_state foc_state motor_state eigen)
+
+add_library(cogging_map STATIC simulator/cogging_map.cpp)
+target_include_directories(cogging_map PUBLIC ${PROJECT_SOURCE_DIR})
+target_link_libraries(cogging_map PUBLIC scalar math_constants)
+
+add_library(sim_step STATIC simulator/sim_step.cpp)
+target_include_directories(sim_step PUBLIC ${PROJECT_SOURCE_DIR})
+target_link_libraries(sim_step PUBLIC scalar board_state foc pi_control pi_motor_helpers
+                      six_step space_vector_modulation motor motor_state clarke_transform
+                      rotation time cogging_map sim_state)
 
 add_library(gui STATIC simulator/gui.cpp)
 target_include_directories(gui PUBLIC ${PROJECT_SOURCE_DIR})
@@ -100,10 +114,8 @@ target_link_libraries(sdl_imgui PUBLIC sdl2 imgui_sdl)
 # ========== Executables ==========
 
 add_executable(simulator simulator/simulator.cpp)
-target_link_libraries(simulator PRIVATE board_state scalar foc pi_control six_step
-                      space_vector_modulation eigen glad imgui_sdl implot
-                      clarke_transform conversions math_constants rotation sine_series time
-                      sdl_context sdl_imgui gui motor)
+target_link_libraries(simulator PRIVATE gui sim_step glad imgui_sdl implot
+                      sdl_context sdl_imgui)
 if(NOT WIN32)
     target_link_libraries(simulator PRIVATE stdc++fs)
 endif()
@@ -148,4 +160,8 @@ if(BIRO_BUILD_TESTS)
     add_executable(sine_series_test util/sine_series_test.cpp)
     target_link_libraries(sine_series_test PRIVATE sine_series scalar gtest_main)
     add_test(NAME sine_series_test COMMAND sine_series_test)
+
+    add_executable(sim_step_smoke_test simulator/sim_step_smoke_test.cpp)
+    target_link_libraries(sim_step_smoke_test PRIVATE sim_step scalar)
+    add_test(NAME sim_step_smoke_test COMMAND sim_step_smoke_test)
 endif()
